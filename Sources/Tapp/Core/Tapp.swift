@@ -138,8 +138,8 @@ public class Tapp: NSObject {
     //MARK: - Deep Links (App Already installed)
     @objc
     public static func shouldProcess(url: URL) -> Bool {
-        guard let service = single.affiliateService else { return false }
-        return service.shouldProcess(url: url)
+        guard single.dependencies.keychainHelper.config != nil else { return false }
+        return single.shouldProcess(url: url)
     }
 
     public static func fetchLinkData(for url: URL) async throws -> TappDeferredLinkData {
@@ -317,6 +317,8 @@ internal extension Tapp {
                 self.initializationCompletions.append(completion)
             }
 
+            self.initializeAffiliateServiceFromCachedToken(config: config)
+
             if self.secretsDataTask != nil {
                 TappLog.logInfo(message: "Existing initialization in progress, will return.",
                                 environment: environment,
@@ -432,6 +434,31 @@ internal extension Tapp {
         }
     }
 
+    // An MMP service only needs its app token, which is cached after the first successful
+    // launch. Initialising it from the cache means MMP calls made right after `start` are not
+    // lost while the keys request is in flight, and the MMP still starts when that request fails.
+    // The Tapp service is excluded: it needs the branded URL returned by the keys request.
+    func initializeAffiliateServiceFromCachedToken(config: TappConfiguration) {
+        guard config.affiliate != .tapp,
+              config.appToken != nil,
+              let service = affiliateService,
+              !service.isInitialized else {
+            return
+        }
+
+        let environment = dependencies.keychainHelper.currentEnvironment
+        let context = "Initialization (Affiliate Service, cached keys)"
+        service.initialize(environment: config.env, brandedURL: nil) { [weak self] result in
+            switch result {
+            case .success:
+                self?.setProcessedReferralEngine()
+                TappLog.logInfo(message: "Did initialize affiliate service", environment: environment, context: context)
+            case .failure(let error):
+                TappLog.logError(error, environment: environment, context: context)
+            }
+        }
+    }
+
     // MARK: - Referral Engine State Management
     func setProcessedReferralEngine() {
         guard let storedConfig = dependencies.keychainHelper.config else { return }
@@ -444,8 +471,14 @@ internal extension Tapp {
     }
 
     //MARK: - Deep Links (App Already installed)
+    // A URL is processable when it is a Tapp URL and, for an MMP affiliate, the MMP service
+    // also recognises it. `Tapp.shouldProcess(url:)` and `fetchLinkData(for:)` share this check.
     func shouldProcess(url: URL) -> Bool {
-        let value = dependencies.services.tappService.shouldProcess(url: url)
+        var value = dependencies.services.tappService.shouldProcess(url: url)
+
+        if value, let config = dependencies.keychainHelper.config, config.affiliate != .tapp {
+            value = affiliateService?.shouldProcess(url: url) ?? false
+        }
 
         let environment = dependencies.keychainHelper.currentEnvironment
         let context = "Should process url"
@@ -499,8 +532,8 @@ extension Tapp: DeferredLinkDelegate {
                     }
                 }
 
-                guard self.delegate != nil else { return }
-
+                // Link data is fetched and stored even without a delegate, so that
+                // `fetchOriginLinkData` can return it later.
                 self.dependencies.services.tappService.fetchLinkData(for: url) { [weak self] result in
                     guard let self else { return }
 

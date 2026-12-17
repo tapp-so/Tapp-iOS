@@ -8,9 +8,11 @@ final class AffiliateServiceMock: AffiliateServiceProtocol {
     var delegate: AnyObject?
 
     var initializeCalled: Bool = false
+    var initializeCalledCount: Int = 0
     var initializeEnvironment: Environment?
     func initialize(environment: Environment, brandedURL: URL?, completion: VoidCompletion?) {
         initializeCalled = true
+        initializeCalledCount += 1
         initializeEnvironment = environment
         isInitialized = true
         completion?(.success(()))
@@ -26,8 +28,9 @@ final class AffiliateServiceMock: AffiliateServiceProtocol {
 
     func handleEvent(eventId: String, authToken: String?) {}
 
+    var shouldProcessURL: Bool = false
     func shouldProcess(url: URL) -> Bool {
-        return false
+        return shouldProcessURL
     }
 }
 
