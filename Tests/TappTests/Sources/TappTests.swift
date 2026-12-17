@@ -512,7 +512,131 @@ final class TappTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.0)
 
         XCTAssertTrue(dependenciesHelper.tappAffiliateService.handleImpressionCalled)
+        XCTAssertTrue(dependenciesHelper.tappAffiliateService.fetchLinkDataCalled)
+    }
+
+    // Origin link data must be stored even when no delegate is set, so fetchOriginLinkData can return it.
+    func testDidReceiveDeferredLinkWithNilDelegateStoresOriginData() {
+        let url = URL(string: "https://tapp.so")!
+        dependenciesHelper.keychainHelper.configObject = config
+        dependenciesHelper.tappAffiliateService.secretsDataTask = .init()
+        dependenciesHelper.tappAffiliateService.secretsResponse = SecretsResponse(secret: "secret", brandedURL: url)
+        let dto = TappDeferredLinkDataDTO(tappURL: url, attributedTappURL: url, influencer: "influencer", data: nil)
+        dependenciesHelper.tappAffiliateService.fetchLinkDataDTO = dto
+
+        sut.didReceiveDeferredLink(url)
+        Thread.sleep(forTimeInterval: 1.0)
+
+        XCTAssertNil(sut.delegate)
+        XCTAssertEqual(dependenciesHelper.keychainHelper.config?.originURL, url)
+        XCTAssertEqual(dependenciesHelper.keychainHelper.config?.originInfluencer, "influencer")
+    }
+
+    // Under an MMP affiliate a URL must be a Tapp URL and be recognised by the MMP service.
+    func testShouldProcessURLWithMMPAffiliate() {
+        let overrideSut = TappWithOverrideServiceMock(dependencies: dependenciesHelper.dependencies)
+        dependenciesHelper.keychainHelper.configObject = adjustConfig
+        let url = URL(string: "https://tapp.so")!
+
+        dependenciesHelper.tappAffiliateService.shouldProcessURL = true
+        overrideSut.overrideServiceMock.shouldProcessURL = true
+        XCTAssertTrue(overrideSut.shouldProcess(url: url))
+
+        dependenciesHelper.tappAffiliateService.shouldProcessURL = false
+        overrideSut.overrideServiceMock.shouldProcessURL = true
+        XCTAssertFalse(overrideSut.shouldProcess(url: url), "not a Tapp URL")
+
+        dependenciesHelper.tappAffiliateService.shouldProcessURL = true
+        overrideSut.overrideServiceMock.shouldProcessURL = false
+        XCTAssertFalse(overrideSut.shouldProcess(url: url), "not recognised by the MMP service")
+    }
+
+    // Without an override service linked, an MMP affiliate cannot process any URL.
+    func testShouldProcessURLWithMMPAffiliateAndNoOverrideService() {
+        dependenciesHelper.keychainHelper.configObject = adjustConfig
+        dependenciesHelper.tappAffiliateService.shouldProcessURL = true
+        XCTAssertFalse(sut.shouldProcess(url: URL(string: "https://tapp.so")!))
+    }
+
+    // fetchLinkData applies the same check as shouldProcess.
+    func testFetchLinkDataWithMMPAffiliateNotRecognisedByMMPService() {
+        let overrideSut = TappWithOverrideServiceMock(dependencies: dependenciesHelper.dependencies)
+        dependenciesHelper.keychainHelper.configObject = adjustConfig
+        dependenciesHelper.tappAffiliateService.shouldProcessURL = true
+        overrideSut.overrideServiceMock.shouldProcessURL = false
+
+        let expectation = expectation(description: "testFetchLinkDataWithMMPAffiliateNotRecognisedByMMPService")
+        overrideSut.internalFetchLinkData(for: URL(string: "https://tapp.so")!) { result in
+            switch result {
+            case .success:
+                XCTFail()
+            case .failure(let error):
+                guard case TappServiceError.unprocessableEntity = error else {
+                    XCTFail()
+                    return
+                }
+            }
+            expectation.fulfill()
+        }
+        waitForExpectations(timeout: 1.0)
+
         XCTAssertFalse(dependenciesHelper.tappAffiliateService.fetchLinkDataCalled)
+    }
+
+    // A cached app token initialises the MMP service even when the keys request fails.
+    func testInitializeEngineInitializesMMPServiceFromCachedToken() {
+        let queue = DispatchQueue(label: "testInitializeEngineCachedToken")
+        let overrideSut = TappWithOverrideServiceMock(dependencies: dependenciesHelper.dependencies, dispatchQueue: queue)
+        let storedConfig = adjustConfig
+        storedConfig.set(appToken: "adjustSecret")
+        dependenciesHelper.keychainHelper.configObject = storedConfig
+        dependenciesHelper.tappAffiliateService.secretsError = TappTestsError.secrets
+
+        let expectation = expectation(description: "testInitializeEngineInitializesMMPServiceFromCachedToken")
+        overrideSut.initializeEngine { result in
+            if case .success = result {
+                XCTFail("the keys request failed")
+            }
+            expectation.fulfill()
+        }
+        waitForExpectations(timeout: 1.0)
+
+        XCTAssertEqual(overrideSut.overrideServiceMock.initializeCalledCount, 1)
+        XCTAssertEqual(overrideSut.overrideServiceMock.initializeEnvironment, .sandbox)
+        XCTAssertTrue(dependenciesHelper.keychainHelper.config!.hasProcessedReferralEngine)
+    }
+
+    // With no cached app token the MMP service waits for the keys request, and is initialised once.
+    func testInitializeEngineWithoutCachedTokenInitializesMMPServiceOnce() {
+        let queue = DispatchQueue(label: "testInitializeEngineNoCachedToken")
+        let overrideSut = TappWithOverrideServiceMock(dependencies: dependenciesHelper.dependencies, dispatchQueue: queue)
+        dependenciesHelper.keychainHelper.configObject = adjustConfig
+        dependenciesHelper.tappAffiliateService.secretsResponse = SecretsResponse(secret: "adjustSecret", brandedURL: URL(string: "https://tapp.so")!)
+
+        let expectation = expectation(description: "testInitializeEngineWithoutCachedTokenInitializesMMPServiceOnce")
+        overrideSut.initializeEngine { _ in
+            expectation.fulfill()
+        }
+        waitForExpectations(timeout: 1.0)
+
+        XCTAssertEqual(overrideSut.overrideServiceMock.initializeCalledCount, 1)
+        XCTAssertEqual(dependenciesHelper.keychainHelper.config?.appToken, "adjustSecret")
+    }
+
+    // The Tapp service needs the branded URL from the keys request, so it is never initialised from the cache.
+    func testInitializeEngineDoesNotInitializeTappServiceFromCachedToken() {
+        let storedConfig = config
+        storedConfig.set(appToken: "tappSecret")
+        dependenciesHelper.keychainHelper.configObject = storedConfig
+        dependenciesHelper.tappAffiliateService.secretsError = TappTestsError.secrets
+
+        let expectation = expectation(description: "testInitializeEngineDoesNotInitializeTappServiceFromCachedToken")
+        sut.initializeEngine { _ in
+            expectation.fulfill()
+        }
+        waitForExpectations(timeout: 1.0)
+
+        XCTAssertFalse(dependenciesHelper.tappAffiliateService.initializeCalled)
     }
 
     func testDidReceiveDeferredLinkWithDelegate() {
@@ -554,6 +678,14 @@ final class TappTests: XCTestCase {
 }
 
 private extension TappTests {
+    var adjustConfig: TappConfiguration {
+        return TappConfiguration(authToken: "authToken123",
+                                 env: .sandbox,
+                                 tappToken: "tappToken123",
+                                 affiliate: .adjust,
+                                 bundleID: "bundleID123")
+    }
+
     var config: TappConfiguration {
         return TappConfiguration(authToken: "authToken123",
                                  env: .sandbox,
