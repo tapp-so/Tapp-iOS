@@ -256,4 +256,4 @@ We follow semantic versioning. See [Releases](https://github.com/tapp-so/Tapp-iO
 
 ## License
 
-MIT © Tapp — see [LICENSE.md](LICENSE.md).
+MIT © TAPP.SO LIMITED — see [LICENSE.md](LICENSE.md).

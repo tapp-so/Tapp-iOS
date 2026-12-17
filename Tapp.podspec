@@ -1,7 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name          = 'Tapp'
   spec.version       = '1.1.25'
-  spec.license       = { :type => 'BSD' }
   spec.homepage      = 'https://github.com/tapp-so/Tapp-iOS'
   spec.authors       = { 'Alex Stergiou' => 'alex@tapp.so' }
   spec.summary       = 'TappSDK.'
