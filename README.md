@@ -25,12 +25,12 @@ This repository contains the Swift package and testing targets used across Tapp-
 * 🔗 Deep link & universal link handling helpers
 * 🧭 Install/session lifecycle tracking primitives
 * 🧮 Lightweight analytics event API
-* 🔧 Environment/config management via plist or in-code
+* 🔧 Sandbox and production environments, configured in code
 
 ## Requirements
 
-* **Xcode**: 15+ (recommended)
-* **Swift**: 5.9+
+* **Xcode**: 16+
+* **Swift**: the package declares `swift-tools-version: 5.7`
 * **Platforms**: iOS 15+. Check `Package.swift` for the authoritative minimums.
 
 > If you need older platform support, open an issue with your target versions and use case.
@@ -49,15 +49,15 @@ Add **Tapp-iOS** directly from GitHub:
    https://github.com/tapp-so/Tapp-iOS.git
    ```
 
-3. Choose the latest version tag.
+3. Choose the latest version tag (see [tags](https://github.com/tapp-so/Tapp-iOS/tags)).
 
 4. Add the **Tapp** product to your app target.
 
 Or in `Package.swift`:
 
 ```swift
-.dependencies: [
-    .package(url: "https://github.com/tapp-so/Tapp-iOS.git", from: "1.0.22")
+dependencies: [
+    .package(url: "https://github.com/tapp-so/Tapp-iOS.git", from: "1.1.25")
 ]
 ```
 
@@ -78,20 +78,19 @@ Both source lines are required, in this order. Once a Podfile declares any sourc
 
 ## Quick Start
 
-1. **Import and configure** in your `AppDelegate` (or `SceneDelegate` if preferred):
+1. **Import and configure** in your `AppDelegate`. Start the SDK once for the whole app; do not start it from a `SceneDelegate`, which can run once per window:
 
 ```swift
 import Tapp
-import TappNetworking
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
 
-        let configuration = TappConfiguration(authToken: <TAPP_AUTH_TOKEN>,
+        let configuration = TappConfiguration(authToken: "<TAPP_AUTH_TOKEN>",
                                               env: .sandbox,
-                                              tappToken: <TAPP_TOKEN>,
+                                              tappToken: "<TAPP_TOKEN>",
                                               affiliate: .tapp)
         Tapp.start(config: configuration,
                    delegate: self)
@@ -116,9 +115,12 @@ Tapp.url(config: request) { result in
             completion?(Result.success(response.url))
         case .failure(let error):
             completion?(Result.failure(error))
+        }
     }
 }
 ```
+
+An `async` form is also available: `let response = try await Tapp.url(config: request)`.
 
 > The exact API surface may evolve; see inline docs and source for available calls.
 
@@ -126,13 +128,15 @@ Tapp.url(config: request) { result in
 
 Conform to TappDelegate in order to receive information as soon as the app gets installed about the deferred link, if it exists.
 
-```
+```swift
 extension AppDelegate: TappDelegate {
     func didOpenApplication(with data: TappDeferredLinkData) {
         //Process the deferred link data from where this installation originated.
         //data.tappURL (URL)
+        //data.attributedTappURL (URL)
         //data.influencer (String)
-        //data.data ([String: String])
+        //data.data ([String: String]?)
+        //data.isFirstSession (Bool)
     }
 
     func didFailResolvingURL(url: URL, error: Error) {
@@ -147,20 +151,50 @@ Forward open URL / user activity to Tapp so referrals can be attributed correctl
 
 **Scene-based apps:**
 
+Universal links arrive as a user activity; read the URL from `userActivity.webpageURL`.
+
+When the app is already running (foreground or background):
+
 ```swift
 func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    if let url = userActivity.referrerURL, Tapp.shouldProcess(url: url) {
+    if let url = userActivity.webpageURL, Tapp.shouldProcess(url: url) {
         Tapp.fetchLinkData(for: url) { result in
             switch result {
             case .success(let linkData):
                 //Process the link data
+                break
             case .failure(let error):
                 //Handle error
+                break
             }
         }
     }
 }
+```
 
+When the link launches the app (cold start), `scene(_:continue:)` is not called. The user activity is delivered in the connection options instead:
+
+```swift
+func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+    if let userActivity = connectionOptions.userActivities.first(where: { $0.activityType == NSUserActivityTypeBrowsingWeb }),
+       let url = userActivity.webpageURL, Tapp.shouldProcess(url: url) {
+        Tapp.fetchLinkData(for: url) { result in
+            switch result {
+            case .success(let linkData):
+                //Process the link data
+                break
+            case .failure(let error):
+                //Handle error
+                break
+            }
+        }
+    }
+}
+```
+
+If your app also opens Tapp links through a custom URL scheme:
+
+```swift
 func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     let tappContexts = URLContexts.filter { Tapp.shouldProcess(url: $0.url) }
     tappContexts.forEach { context in
@@ -168,25 +202,31 @@ func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>)
             switch result {
             case .success(let linkData):
                 //Process the link data
+                break
             case .failure(let error):
                 //Handle error
+                break
             }
         }
     }
 }
 ```
 
+On a cold start, custom-scheme URLs are delivered in `connectionOptions.urlContexts` in `scene(_:willConnectTo:options:)`; handle them the same way.
+
 **AppDelegate-based apps:**
 
 ```swift
 func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
-        if Tapp.shouldProcess(url: url) {
-            Tapp.fetchLinkData(for: url) { result in
-                switch result {
-                case .success(let linkData):
+    if Tapp.shouldProcess(url: url) {
+        Tapp.fetchLinkData(for: url) { result in
+            switch result {
+            case .success(let linkData):
                 //Process the link data
-                case .failure(let error):
+                break
+            case .failure(let error):
                 //Handle error
+                break
             }
         }
     }
@@ -196,13 +236,15 @@ func application(_ app: UIApplication, open url: URL, options: [UIApplication.Op
 
 func application(_ application: UIApplication, continue userActivity: NSUserActivity,
                  restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-    if let url = userActivity.referrerURL, Tapp.shouldProcess(url: url) {
+    if let url = userActivity.webpageURL, Tapp.shouldProcess(url: url) {
         Tapp.fetchLinkData(for: url) { result in
             switch result {
             case .success(let linkData):
                 //Process the link data
+                break
             case .failure(let error):
                 //Handle error
+                break
             }
         }
     }
@@ -210,9 +252,16 @@ func application(_ application: UIApplication, continue userActivity: NSUserActi
 }
 ```
 
+`Tapp.fetchLinkData(for:)` also has an `async` form: `let linkData = try await Tapp.fetchLinkData(for: url)`.
+
 You would need to add the Associated Domains capability in Xcode in your target settings (Under Signing & capabilities) and add the following applinks values:
 
 <img width="617" height="137" alt="Screenshot 2026-03-26 at 15 03 58" src="https://github.com/user-attachments/assets/31f9b9b4-23f5-4445-91d2-2be90a72cb2c" />
+
+Use the `applinks:` value for your app's Tapp link domain, as shown in your Tapp dashboard.
+
+> [!IMPORTANT]
+> Your provisioning profile(s) must include the Associated Domains entitlement. If it is not enabled yet, generate a new profile from your Apple developer account.
 
 ## Retrieving origin link data
 
@@ -221,10 +270,10 @@ At any point in the app's lifecycle you can retrieve the referrer's link data (i
 ```swift
 
 Tapp.fetchOriginLinkData { result in
-        switch result {
-        case .success(let linkData):
+    switch result {
+    case .success(let linkData):
         break
-        case .failure(let error):
+    case .failure(let error):
         break
     }
 }
@@ -245,10 +294,12 @@ Tapp.handleTappEvent(event: TappEvent(eventAction: .completeRegistration, metada
 
 let name: String = "event name"
 let eventAction = EventAction.custom(name)
-let metadata: [String: Encodable] = ["key1": "value1", "key2": 100] // Optional
-Tapp.handleTappEvent(event: TappEvent(eventAction: eventAction, metadata: metadata))
+let customMetadata: [String: Encodable] = ["key1": "value1", "key2": 100] // Optional
+Tapp.handleTappEvent(event: TappEvent(eventAction: eventAction, metadata: customMetadata))
 
 ```
+
+`Tapp.handleEvent(config:)` is a different call: it sends an event to a third-party measurement SDK (for example through [Tapp-Adjust-iOS](https://github.com/tapp-so/Tapp-Adjust-iOS)) and does nothing with `affiliate: .tapp`. Use `handleTappEvent` for Tapp events.
 
 ## Versioning
 
