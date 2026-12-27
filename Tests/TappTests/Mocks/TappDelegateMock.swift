@@ -15,4 +15,11 @@ final class TappDelegateMock: TappDelegate {
         didFailResolvingURLCalled = true
         didFailResolvingURLError = error
     }
+
+    var didFailInitializationCalledCount: Int = 0
+    var didFailInitializationError: Error?
+    func didFailInitialization(error: Error) {
+        didFailInitializationCalledCount += 1
+        didFailInitializationError = error
+    }
 }
