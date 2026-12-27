@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name          = 'Tapp'
-  spec.version       = '1.1.25'
+  spec.version       = '1.1.26'
   spec.homepage      = 'https://github.com/tapp-so/Tapp-iOS'
   spec.authors       = { 'Alex Stergiou' => 'alex@tapp.so' }
   spec.summary       = 'TappSDK.'
@@ -17,5 +17,5 @@ Pod::Spec.new do |spec|
   spec.framework      = 'SystemConfiguration'
   spec.ios.framework  = 'Foundation'
 
-  spec.dependency 'Tapp-Networking'
+  spec.dependency 'Tapp-Networking', '>= 1.1.8'
 end

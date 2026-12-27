@@ -242,6 +242,40 @@ final class TappTests: XCTestCase {
         XCTAssertNil(dependenciesHelper.keychainHelper.config?.originURL)
     }
 
+    func testStartFailureInformsDelegateOnMainQueue() {
+        let queue = DispatchQueue(label: "testStartFailure")
+        let queuedSut = Tapp(dependencies: dependenciesHelper.dependencies, dispatchQueue: queue)
+        dependenciesHelper.tappAffiliateService.secretsDataTask = .init()
+        dependenciesHelper.tappAffiliateService.secretsError = HTTPStatusError(statusCode: 401, message: "Unauthenticated.")
+
+        queuedSut.start(config: config, delegate: tappDelegate)
+        queue.sync {}
+
+        let expectation = expectation(description: "delegate informed")
+        DispatchQueue.main.async { expectation.fulfill() }
+        waitForExpectations(timeout: 1.0)
+
+        XCTAssertEqual(tappDelegate.didFailInitializationCalledCount, 1)
+        let description = tappDelegate.didFailInitializationError?.localizedDescription ?? ""
+        XCTAssertTrue(description.contains("401"), description)
+        XCTAssertTrue(description.contains("Unauthenticated."), description)
+    }
+
+    func testStartSuccessDoesNotReportFailure() {
+        let queue = DispatchQueue(label: "testStartSuccess")
+        let queuedSut = Tapp(dependencies: dependenciesHelper.dependencies, dispatchQueue: queue)
+        dependenciesHelper.tappAffiliateService.secretsResponse = SecretsResponse(secret: "secret", brandedURL: URL(string: "https://tapp.so")!)
+
+        queuedSut.start(config: config, delegate: tappDelegate)
+        queue.sync {}
+
+        let expectation = expectation(description: "main queue drained")
+        DispatchQueue.main.async { expectation.fulfill() }
+        waitForExpectations(timeout: 1.0)
+
+        XCTAssertEqual(tappDelegate.didFailInitializationCalledCount, 0)
+    }
+
     func testInitializeEngineWithSecretsError() {
         dependenciesHelper.keychainHelper.configObject = config
         dependenciesHelper.tappAffiliateService.secretsDataTask = .init()

@@ -12,6 +12,28 @@ enum TappAffiliateServiceError: Error {
     case decodingError
 }
 
+extension TappAffiliateServiceError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .undefined:
+            return "An unexpected Tapp service error occurred."
+        case .decodingError:
+            return "The Tapp API response could not be read. The response did not have the expected format."
+        }
+    }
+}
+
+extension ResolvedURLError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .cannotResolveURL:
+            return "The URL could not be resolved."
+        case .cannotResolveDeepLink:
+            return "The deep link could not be resolved."
+        }
+    }
+}
+
 typealias TCCompletion = (_ result: Result<TCResponse, Error>) -> Void
 
 protocol TappAffiliateServiceProtocol: AffiliateServiceProtocol, TappServiceProtocol {}

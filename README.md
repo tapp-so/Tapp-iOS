@@ -57,7 +57,7 @@ Or in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/tapp-so/Tapp-iOS.git", from: "1.1.25")
+    .package(url: "https://github.com/tapp-so/Tapp-iOS.git", from: "1.1.26")
 ]
 ```
 
@@ -142,8 +142,17 @@ extension AppDelegate: TappDelegate {
     func didFailResolvingURL(url: URL, error: Error) {
         //Handle the error
     }
+
+    func didFailInitialization(error: Error) {
+        //Tapp.start(config:delegate:) returns before the SDK has reached Tapp.
+        //This is called if that start-up fails, for example when the tokens are
+        //rejected or the environment does not match the Tapp account.
+        //error.localizedDescription says why.
+    }
 }
 ```
+
+All three delegate methods are optional.
 
 ## Deep Links
 

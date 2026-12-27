@@ -4,6 +4,11 @@ import Foundation
 public protocol TappDelegate: AnyObject {
     @objc optional func didOpenApplication(with data: TappDeferredLinkData)
     @objc optional func didFailResolvingURL(url: URL, error: Error)
+    /// Called on the main queue when the start-up begun by `Tapp.start(config:delegate:)` fails,
+    /// for example because the credentials were rejected or there is no network.
+    /// `Tapp.start` itself returns before the outcome is known. Calls that need the SDK
+    /// (creating URLs, fetching link data) retry the start-up and report their own errors.
+    @objc optional func didFailInitialization(error: Error)
 }
 
 @objc

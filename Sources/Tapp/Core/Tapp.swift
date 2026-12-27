@@ -65,7 +65,7 @@ public class Tapp: NSObject {
                             environment: environment,
                             context: context)
         }
-        self.initializeEngine { result in
+        self.initializeEngine { [weak self] result in
             switch result {
             case .success:
                 TappLog.logInfo(message: "Tapp initialization completed",
@@ -75,6 +75,17 @@ public class Tapp: NSObject {
                 TappLog.logError(error,
                                  environment: environment,
                                  context: context)
+                self?.notifyInitializationFailure(error)
+            }
+        }
+    }
+
+    private func notifyInitializationFailure(_ error: Error) {
+        if Thread.isMainThread {
+            delegate?.didFailInitialization?(error: error)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.delegate?.didFailInitialization?(error: error)
             }
         }
     }
